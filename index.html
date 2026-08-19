@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Viewer - jpop_archieve</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{background:#121212;color:#fff;min-height:100vh;overflow-x:hidden}
+#viewer{display:flex;flex-direction:column;align-items:center;gap:20px;padding:16px 0 80px 0;position:relative;z-index:2}
+.page-container{width:100%;display:flex;justify-content:center;position:relative}
+canvas{background:#1e1e1e;box-shadow:0 2px 12px rgba(0,0,0,0.5);max-width:98vw;height:auto!important;display:block}
+#loading{padding:80px 20px;text-align:center;color:#888;font-size:13px;letter-spacing:1px;z-index:2;position:relative}
+
+/* Watermark - 用 canvas 畫 pattern，極輕，唔蓋 PDF 紙面 */
+#watermark{position:fixed;inset:0;pointer-events:none;z-index:0;opacity:0.9}
+
+/* 最尾頁 YouTube 蓋圖 - 輕量版 */
+.last-inner{position:relative;display:inline-block}
+.yt-overlay{
+  position:absolute;left:50%;transform:translateX(-50%);
+  width:84%;background:#000;border-radius:8px;overflow:hidden;
+  z-index:5;cursor:pointer;border:1px solid rgba(255,255,255,0.15)
+}
+.yt-overlay .ph{position:relative;width:100%;padding-top:56.25%;background:#0a0a0a;display:flex;align-items:center;justify-content:center}
+.yt-overlay .ph img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;opacity:0.85}
+.yt-overlay .play{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:54px;height:36px;background:#ff2a6d;border-radius:8px;
+  display:flex;align-items:center;justify-content:center;color:#fff;font-size:18px;
+}
+.yt-overlay .lbl{position:absolute;top:6px;left:8px;background:rgba(0,0,0,0.7);color:#ff8fb0;font-size:10px;padding:2px 6px;border-radius:4px}
+.yt1{top:7%}.yt2{top:38.5%}.yt3{top:70%}
+@media(max-width:600px){.yt-overlay{width:90%}.yt1{top:5%}.yt2{top:36.5%}.yt3{top:68%}}
+</style>
+</head>
+<body>
+<canvas id="watermark"></canvas>
+<div id="loading">LOADING doc.pdf ...</div>
+<div id="viewer"></div>
+<script>
+// 輕量水印 - 畫一次，唔用 400 個 DOM
+(function(){
+  const c=document.getElementById('watermark');
+  const dpr=window.devicePixelRatio||1;
+  function draw(){
+    const w=window.innerWidth, h=window.innerHeight;
+    c.width=w*dpr; c.height=h*dpr;
+    c.style.width=w+'px'; c.style.height=h+'px';
+    const ctx=c.getContext('2d'); ctx.scale(dpr,dpr);
+    ctx.clearRect(0,0,w,h);
+    ctx.save();
+    ctx.translate(w/2,h/2);
+    ctx.rotate(-28*Math.PI/180);
+    ctx.translate(-w,-h);
+    ctx.font='italic 12px Georgia, serif';
+    ctx.fillStyle='rgba(232,150,170,0.18)';
+    const gapX=155, gapY=124;
+    for(let y=-h; y<h*2; y+=gapY){
+      for(let x=-w; x<w*2; x+=gapX){
+        ctx.fillText('jpop_archieve', x, y);
+      }
+    }
+    ctx.restore();
+  }
+  draw();
+  let t; window.addEventListener('resize',()=>{clearTimeout(t); t=setTimeout(draw,200)});
+})();
+
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const url='./doc.pdf';
+const viewer=document.getElementById('viewer');
+const loading=document.getElementById('loading');
+const SCALE = window.innerWidth<600 ? 1.0 : 1.3; // 手機自動降到 1.0 防爆 RAM
+const YT=[{id:'d55ELY17CFM'},{id:'-XhI2yvYOCw'},{id:'Fj1wvyi2BrM'}];
+
+function ytThumb(id){return `https://img.youtube.com/vi/${id}/hqdefault.jpg`}
+
+function makeYTOverlay(id, idx){
+  const div=document.createElement('div');
+  div.className=`yt-overlay yt${idx+1}`;
+  div.innerHTML=`<div class="lbl">▶ VIDEO ${idx+1}</div><div class="ph"><img src="${ytThumb(id)}" loading="lazy"><div class="play">▶</div></div>`;
+  div.onclick=()=>{
+    div.innerHTML=`<div style="position:relative;width:100%;padding-top:56.25%"><iframe src="https://www.youtube.com/embed/${id}?autoplay=1&rel=0" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0" allow="autoplay; encrypted-media" allowfullscreen></iframe></div>`;
+  };
+  return div;
+}
+
+async function renderPDF(){
+  try{
+    const pdf=await pdfjsLib.getDocument(url).promise;
+    loading.style.display='none';
+    for(let i=1;i<=pdf.numPages;i++){
+      // 每頁之間讓出主線程，唔 hang
+      await new Promise(r=>setTimeout(r,30));
+      const page=await pdf.getPage(i);
+      const viewport=page.getViewport({scale:SCALE});
+      const container=document.createElement('div');
+      container.className='page-container';
+      const isLast=i===pdf.numPages;
+
+      if(isLast){
+        const inner=document.createElement('div');
+        inner.className='last-inner';
+        const canvas=document.createElement('canvas');
+        const ctx=canvas.getContext('2d');
+        canvas.width=viewport.width; canvas.height=viewport.height;
+        canvas.style.width=Math.min(viewport.width, window.innerWidth-10)+'px';
+        inner.appendChild(canvas);
+        YT.forEach((v,idx)=>inner.appendChild(makeYTOverlay(v.id, idx)));
+        container.appendChild(inner);
+        viewer.appendChild(container);
+        await page.render({canvasContext:ctx, viewport}).promise;
+      }else{
+        const canvas=document.createElement('canvas');
+        const ctx=canvas.getContext('2d');
+        canvas.width=viewport.width; canvas.height=viewport.height;
+        canvas.style.width=Math.min(viewport.width, window.innerWidth-10)+'px';
+        container.appendChild(canvas);
+        viewer.appendChild(container);
+        await page.render({canvasContext:ctx, viewport}).promise;
+      }
+      // 釋放 page
+      page.cleanup();
+    }
+  }catch(e){
+    loading.textContent='讀唔到 doc.pdf: '+e.message;
+    loading.style.color='#ff6b8a';
+    console.error(e);
+  }
+}
+renderPDF();
+</script>
+</body>
+</html>
